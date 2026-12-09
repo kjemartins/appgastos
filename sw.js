@@ -1,6 +1,6 @@
 // Service worker: guarda la app en caché para que abra sin internet.
 // Cada vez que cambies un archivo de la app, subí el número de VERSION.
-const VERSION = 'v2';
+const VERSION = 'v3';
 const CACHE = `mis-gastos-${VERSION}`;
 const ARCHIVOS = [
   './',

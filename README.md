@@ -39,4 +39,6 @@ Subí el número de `VERSION` en `sw.js` (por ejemplo de `v1` a `v2`). Si no, el
 
 ## Respaldo
 
-Ajustes › Exportar respaldo genera un archivo `.json`. Guardalo en Drive o mandátelo por WhatsApp. Para recuperar todo: Ajustes › Restaurar respaldo.
+- **Guardar respaldo**: descarga un `.json` en la carpeta Descargas.
+- **Compartir**: lo manda a Drive, WhatsApp, etc. Sale como `.txt` porque Android no deja compartir `.json`, pero se restaura igual.
+- Para recuperar todo: Ajustes › Restaurar respaldo (acepta `.json` y `.txt`).

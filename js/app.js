@@ -64,6 +64,7 @@ async function ir(nombre) {
 
 async function refrescar() {
   await cargar();
+  respaldoListo = JSON.stringify(await db.exportarTodo(), null, 1);
   await VISTAS[estado.vista]();
 }
 
@@ -468,14 +469,18 @@ async function verAjustes() {
       <div class="fila-ajuste"><div class="textos"><div>Último respaldo</div>
         <div class="sub">${ultimo ? new Date(ultimo).toLocaleDateString('es-AR') : 'Nunca'}</div></div></div>
     </div>
-    <button class="btn primario ancho" style="margin-top:10px" data-accion="respaldo">💾 Exportar respaldo</button>
+    <div class="dos" style="margin-top:10px">
+      <button class="btn primario" data-accion="respaldo">💾 Guardar respaldo</button>
+      <button class="btn primario" data-accion="compartir">📤 Compartir</button>
+    </div>
+    <p class="nota">Guardar lo deja en la carpeta Descargas. Compartir lo manda a Drive, WhatsApp o donde elijas.</p>
     <div class="dos" style="margin-top:10px">
       <button class="btn" data-accion="importar" data-tipo="json">Restaurar respaldo</button>
       <button class="btn" data-accion="importar" data-tipo="csv">Importar de Sheets</button>
     </div>
     <p class="nota">"Importar de Sheets": en la planilla, abrí la hoja Historial y usá Archivo › Descargar › CSV. Reemplaza los gastos que haya en la app.</p>
     <button class="btn peligro ancho" style="margin-top:24px" data-accion="borrar-todo">Borrar todos los datos</button>
-    <p class="nota" style="text-align:center;margin:20px 0">Mis Gastos · versión 2</p>
+    <p class="nota" style="text-align:center;margin:20px 0">Mis Gastos · versión 3</p>
   `;
 }
 
@@ -569,24 +574,44 @@ async function moverCategoria(id, n) {
 }
 
 // ---------- Respaldo e importación ----------
-async function exportarRespaldo() {
-  const contenido = JSON.stringify(await db.exportarTodo(), null, 1);
-  const nombre = `mis-gastos-respaldo-${db.hoyISO()}.json`;
-  const archivo = new File([contenido], nombre, { type: 'application/json' });
-  try {
-    if (navigator.canShare?.({ files: [archivo] })) {
-      await navigator.share({ files: [archivo], title: 'Respaldo Mis Gastos' });
-    } else {
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(archivo); a.download = nombre; a.click();
-      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-    }
-    await db.guardarAjuste('ultimoRespaldo', new Date().toISOString());
-    avisar('Respaldo listo');
-    await refrescar();
-  } catch (e) {
-    if (e.name !== 'AbortError') avisar('No se pudo exportar: ' + e.message);
+// El respaldo se prepara antes del toque: Android solo permite compartir
+// si navigator.share() se llama enseguida, sin esperas previas.
+let respaldoListo = '';
+
+function descargar(contenido, nombre, tipo) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([contenido], { type: tipo }));
+  a.download = nombre;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+}
+
+async function respaldoHecho(texto) {
+  await db.guardarAjuste('ultimoRespaldo', new Date().toISOString());
+  avisar(texto);
+  await refrescar();
+}
+
+function guardarRespaldo() {
+  descargar(respaldoListo, `mis-gastos-respaldo-${db.hoyISO()}.json`, 'application/json');
+  respaldoHecho('Respaldo guardado en Descargas');
+}
+
+function compartirRespaldo() {
+  // Android no deja compartir archivos .json: se comparte como .txt (se restaura igual).
+  const archivo = new File([respaldoListo], `mis-gastos-respaldo-${db.hoyISO()}.txt`, { type: 'text/plain' });
+  if (!navigator.canShare?.({ files: [archivo] })) {
+    avisar('Este navegador no permite compartir. Se guarda en Descargas.');
+    guardarRespaldo();
+    return;
   }
+  navigator.share({ files: [archivo], title: 'Respaldo Mis Gastos' })
+    .then(() => respaldoHecho('Respaldo compartido'))
+    .catch(e => {
+      if (e.name === 'AbortError') return;
+      avisar('No se pudo compartir. Se guarda en Descargas.');
+      guardarRespaldo();
+    });
 }
 
 let tipoImportacion = 'json';
@@ -673,10 +698,11 @@ vista.addEventListener('click', async (e) => {
     case 'periodo': estado.periodo = Number(b.dataset.p); await verEstadisticas(); break;
     case 'ver-mes': estado.mes = b.dataset.m; await verEstadisticas(); break;
     case 'h-grupo': estado.filtros.grupo = b.dataset.g; await verHistorial(); break;
-    case 'respaldo': await exportarRespaldo(); break;
+    case 'respaldo': guardarRespaldo(); break;
+    case 'compartir': compartirRespaldo(); break;
     case 'importar':
       tipoImportacion = b.dataset.tipo;
-      entradaArchivo.accept = tipoImportacion === 'csv' ? '.csv,text/csv' : '.json,application/json';
+      entradaArchivo.accept = tipoImportacion === 'csv' ? '.csv,text/csv' : '.json,.txt,application/json,text/plain';
       entradaArchivo.click();
       break;
     case 'borrar-todo':
