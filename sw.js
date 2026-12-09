@@ -1,6 +1,7 @@
-// Service worker: guarda la app en caché para que abra sin internet.
-// Cada vez que cambies un archivo de la app, subí el número de VERSION.
-const VERSION = 'v3';
+// Service worker: la app abre sin internet y se actualiza sola cuando hay conexión.
+// Estrategia: primero la red (para tener siempre la última versión) y, si no hay
+// conexión, lo guardado en caché. Al cambiar archivos, subí VERSION igual.
+const VERSION = 'v4';
 const CACHE = `mis-gastos-${VERSION}`;
 const ARCHIVOS = [
   './',
@@ -16,7 +17,12 @@ const ARCHIVOS = [
 ];
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(CACHE).then(c => c.addAll(ARCHIVOS)).then(() => self.skipWaiting()));
+  // cache: 'reload' evita guardar copias viejas que el navegador tenga en su caché HTTP.
+  e.waitUntil(
+    caches.open(CACHE)
+      .then(c => c.addAll(ARCHIVOS.map(u => new Request(u, { cache: 'reload' }))))
+      .then(() => self.skipWaiting())
+  );
 });
 
 self.addEventListener('activate', (e) => {
@@ -28,8 +34,18 @@ self.addEventListener('activate', (e) => {
 });
 
 self.addEventListener('fetch', (e) => {
-  if (e.request.method !== 'GET') return;
+  const req = e.request;
+  if (req.method !== 'GET' || new URL(req.url).origin !== location.origin) return;
   e.respondWith(
-    caches.match(e.request, { ignoreSearch: true }).then(r => r || fetch(e.request))
+    fetch(req, { cache: 'no-cache' })
+      .then(resp => {
+        if (resp.ok) {
+          const copia = resp.clone();
+          caches.open(CACHE).then(c => c.put(req, copia));
+        }
+        return resp;
+      })
+      .catch(() => caches.match(req, { ignoreSearch: true })
+        .then(r => r || caches.match('index.html')))
   );
 });

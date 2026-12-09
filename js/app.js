@@ -480,7 +480,7 @@ async function verAjustes() {
     </div>
     <p class="nota">"Importar de Sheets": en la planilla, abrí la hoja Historial y usá Archivo › Descargar › CSV. Reemplaza los gastos que haya en la app.</p>
     <button class="btn peligro ancho" style="margin-top:24px" data-accion="borrar-todo">Borrar todos los datos</button>
-    <p class="nota" style="text-align:center;margin:20px 0">Mis Gastos · versión 3</p>
+    <p class="nota" style="text-align:center;margin:20px 0">Mis Gastos · versión 4</p>
   `;
 }
 
@@ -719,7 +719,16 @@ async function iniciar() {
   const creados = await db.generarFijosDelMes();
   if (navigator.storage?.persist) navigator.storage.persist().catch(() => {});
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {
-    navigator.serviceWorker.register('sw.js').catch(() => {});
+    navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' })
+      .then(r => r.update()).catch(() => {});
+    // Cuando se instala una versión nueva, recarga una vez para mostrarla.
+    let recargando = false;
+    const habiaControl = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!habiaControl || recargando) return;
+      recargando = true;
+      location.reload();
+    });
   }
   await ir('inicio');
   if (creados) avisar(`Mes nuevo: se crearon ${creados} gastos fijos`);

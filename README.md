@@ -35,7 +35,7 @@ En GitHub solo está el programa. Tus gastos nunca salen del celular.
 
 ## Cuando cambies algo del código
 
-Subí el número de `VERSION` en `sw.js` (por ejemplo de `v1` a `v2`). Si no, el celular sigue mostrando la versión guardada. La versión nueva aparece la segunda vez que abrís la app.
+Subí el número de `VERSION` en `sw.js` (por ejemplo de `v4` a `v5`). Con internet, la app busca primero la versión nueva y se recarga sola; sin internet usa la última guardada.
 
 ## Respaldo
 
