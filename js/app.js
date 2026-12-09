@@ -17,6 +17,7 @@ const estado = {
   vista: 'inicio',
   mes: db.mesActual(),
   filtros: { mes: 'todos', grupo: 'todos', estado: 'todos', texto: '' },
+  periodo: 6,
 };
 
 let datos = { grupos: [], categorias: [], gastos: [] };
@@ -293,65 +294,137 @@ async function verHistorial() {
   $('#h-estado').addEventListener('change', (e) => { f.estado = e.target.value; verHistorial(); });
 }
 
-// ---------- Estadísticas (primera versión) ----------
+// ---------- Estadísticas ----------
+function sumar(lista) { return lista.reduce((s, g) => s + g.monto, 0); }
+function pct(actual, previo) { return previo ? ((actual - previo) / previo) * 100 : null; }
+function flecha(p) {
+  if (p === null) return '<span class="sub">—</span>';
+  const r = Math.round(p);
+  if (r === 0) return '<span class="sub">=</span>';
+  return `<b class="${r > 0 ? 'sube' : 'baja'}">${r > 0 ? '▲' : '▼'} ${Math.abs(r)}%</b>`;
+}
+
 async function verEstadisticas() {
-  const meses = Array.from({ length: 6 }, (_, i) => db.sumarMeses(estado.mes, i - 5));
-  const totalMes = (m, grupoId) => datos.gastos
-    .filter(g => g.mes === m && (!grupoId || categoria(g.categoriaId).grupoId === grupoId))
-    .reduce((s, g) => s + g.monto, 0);
+  const n = estado.periodo;
+  const meses = Array.from({ length: n }, (_, i) => db.sumarMeses(estado.mes, i - (n - 1)));
+  const delMesX = (m) => datos.gastos.filter(g => g.mes === m);
+  const totalMes = (m, grupoId) => sumar(delMesX(m).filter(g => !grupoId || categoria(g.categoriaId).grupoId === grupoId));
   const maximo = Math.max(1, ...meses.map(m => totalMes(m)));
   const conDatos = meses.filter(m => totalMes(m) > 0);
-  const promedio = conDatos.length ? conDatos.reduce((s, m) => s + totalMes(m), 0) / conDatos.length : 0;
+  const promedio = conDatos.length ? sumar(conDatos.flatMap(delMesX)) / conDatos.length : 0;
+  const masCaro = conDatos.reduce((a, m) => (totalMes(m) > totalMes(a) ? m : a), conDatos[0]);
 
+  // Proyección del año del mes elegido
+  const anio = estado.mes.slice(0, 4);
+  const mesesAnio = Array.from({ length: 12 }, (_, i) => `${anio}-${String(i + 1).padStart(2, '0')}`);
+  const anioConDatos = mesesAnio.filter(m => m <= estado.mes && totalMes(m) > 0);
+  const acumulado = sumar(anioConDatos.flatMap(delMesX));
+  const restantes = mesesAnio.filter(m => m > estado.mes).length;
+  const proyeccion = anioConDatos.length ? acumulado + (acumulado / anioConDatos.length) * restantes : 0;
+
+  const delMes = delMesX(estado.mes);
+  const total = sumar(delMes);
+  const anterior = db.sumarMeses(estado.mes, -1);
+  const haceAnio = db.sumarMeses(estado.mes, -12);
+  const varTotal = pct(total, totalMes(anterior));
+
+  // Columnas
   const columnas = meses.map(m => {
     const t = totalMes(m);
     const pilas = datos.grupos.map(gr => {
       const v = totalMes(m, gr.id);
       return v ? `<div style="height:${(v / maximo) * 130}px;background:${gr.color}"></div>` : '';
     }).join('');
-    return `<div class="columna ${m === estado.mes ? 'actual' : ''}">
-      <div class="tope">${t ? Math.round(t / 1000) + 'k' : ''}</div>
+    return `<div class="columna ${m === estado.mes ? 'actual' : ''}" data-accion="ver-mes" data-m="${m}">
+      <div class="tope">${t ? (t >= 1e6 ? (t / 1e6).toFixed(1).replace('.', ',') + 'M' : Math.round(t / 1000) + 'k') : ''}</div>
       <div class="pila">${pilas}</div><div class="eje">${nombreMes(m, false)}</div></div>`;
   }).join('');
+  const lineaProm = promedio ? `<div class="linea-prom" style="bottom:${(promedio / maximo) * 130 + 22}px"><span>prom.</span></div>` : '';
 
-  const delMes = datos.gastos.filter(g => g.mes === estado.mes);
-  const total = delMes.reduce((s, g) => s + g.monto, 0);
+  // Dona por grupo
+  let acum = 0;
+  const porGrupo = datos.grupos.map(gr => ({ gr, v: totalMes(estado.mes, gr.id) })).filter(x => x.v);
+  const segmentos = porGrupo.map(({ gr, v }) => {
+    const desde = acum; acum += (v / (total || 1)) * 360;
+    return `${gr.color} ${desde}deg ${acum}deg`;
+  }).join(', ');
+
+  // Ranking del mes
   const porCat = {};
   delMes.forEach(g => { porCat[g.categoriaId] = (porCat[g.categoriaId] || 0) + g.monto; });
   const ranking = Object.entries(porCat).sort((a, b) => b[1] - a[1]);
   const maxCat = ranking.length ? ranking[0][1] : 1;
 
-  const anterior = db.sumarMeses(estado.mes, -1);
-  const variaciones = ranking.map(([id, v]) => {
-    const prev = datos.gastos.filter(g => g.mes === anterior && g.categoriaId === id).reduce((s, g) => s + g.monto, 0);
-    return { id, v, prev, pct: prev ? ((v - prev) / prev) * 100 : null };
-  }).filter(x => x.pct !== null && Math.round(x.pct) !== 0).sort((a, b) => b.pct - a.pct);
+  // Aumentos por categoría
+  const montoCat = (m, id) => sumar(delMesX(m).filter(g => g.categoriaId === id));
+  const aumentos = ranking.map(([id, v]) => ({ id, v, mes: pct(v, montoCat(anterior, id)), anio: pct(v, montoCat(haceAnio, id)) }));
+
+  // Vencimientos
+  const hoy = db.hoyISO();
+  const en10 = new Date(); en10.setDate(en10.getDate() + 10);
+  const limite = `${en10.getFullYear()}-${String(en10.getMonth() + 1).padStart(2, '0')}-${String(en10.getDate()).padStart(2, '0')}`;
+  const pendientesConVto = datos.gastos.filter(g => g.estado === 'pendiente' && g.vencimiento).sort((a, b) => (a.vencimiento < b.vencimiento ? -1 : 1));
+  const vencidos = pendientesConVto.filter(g => g.vencimiento < hoy);
+  const proximos = pendientesConVto.filter(g => g.vencimiento >= hoy && g.vencimiento <= limite);
+  const filaVto = (g, tipo) => {
+    const c = categoria(g.categoriaId);
+    const dias = Math.round((new Date(g.vencimiento + 'T00:00') - new Date(hoy + 'T00:00')) / 864e5);
+    const txt = tipo === 'vencido' ? `Venció hace ${-dias} ${dias === -1 ? 'día' : 'días'}` : dias === 0 ? 'Vence hoy' : `Vence en ${dias} ${dias === 1 ? 'día' : 'días'}`;
+    return `<div class="fila-ajuste"><span class="emoji">${c.icono}</span><button class="textos" data-accion="editar" data-id="${g.id}">
+      <div>${esc(c.nombre)}</div><div class="sub ${tipo === 'vencido' ? 'vencido' : ''}">${txt} · ${fechaCorta(g.vencimiento)}</div></button>
+      <b>${plata(g.monto)}</b></div>`;
+  };
 
   vista.innerHTML = `
     <h1 class="titulo">Estadísticas</h1>
     ${selectorMes()}
     <div class="tarjetas">
-      <div class="tarjeta"><div class="etiqueta">Total del mes</div><div class="valor">${plata(total)}</div></div>
+      <div class="tarjeta"><div class="etiqueta">Total del mes</div><div class="valor">${plata(total)}</div>
+        <div class="detalle">${varTotal === null ? 'sin mes anterior' : `${varTotal > 0 ? '+' : ''}${Math.round(varTotal)}% vs. ${nombreMes(anterior, false)}`}</div></div>
       <div class="tarjeta" style="--c:var(--suave)"><div class="etiqueta">Promedio mensual</div><div class="valor">${plata(promedio)}</div>
-        <div class="detalle">últimos ${conDatos.length || 0} meses con datos</div></div>
+        <div class="detalle">${conDatos.length} ${conDatos.length === 1 ? 'mes' : 'meses'} con datos</div></div>
+      <div class="tarjeta" style="--c:var(--rojo)"><div class="etiqueta">Mes más caro</div><div class="valor">${masCaro ? plata(totalMes(masCaro)) : '—'}</div>
+        <div class="detalle" style="text-transform:capitalize">${masCaro ? nombreMes(masCaro) : 'sin datos'}</div></div>
+      <div class="tarjeta" style="--c:#A5D6FF"><div class="etiqueta">Proyección ${anio}</div><div class="valor">${plata(proyeccion)}</div>
+        <div class="detalle">llevás ${plata(acumulado)}</div></div>
     </div>
-    <div class="seccion">Últimos 6 meses</div>
-    <div class="grafico"><div class="columnas">${columnas}</div>
-      <div class="leyenda">${datos.grupos.map(gr => `<span style="--c:${gr.color}">${esc(gr.nombre)}</span>`).join('')}</div></div>
-    <div class="seccion">En qué se fue la plata <small>${nombreMes(estado.mes)}</small></div>
+
+    <div class="seccion"><span>Evolución</span>
+      <span class="chips">${[6, 12].map(p => `<button class="chip ${n === p ? 'activo' : ''}" data-accion="periodo" data-p="${p}">${p} meses</button>`).join('')}</span></div>
+    <div class="grafico"><div class="columnas ${n === 12 ? 'doce' : ''}">${lineaProm}${columnas}</div>
+      <div class="leyenda">${datos.grupos.map(gr => `<span style="--c:${gr.color}">${esc(gr.nombre)}</span>`).join('')}<span style="--c:var(--suave)">promedio</span></div></div>
+
+    <div class="seccion">Por grupo <small style="text-transform:capitalize">${nombreMes(estado.mes)}</small></div>
+    <div class="grafico dona-caja">${total ? `
+      <div class="dona" style="background:conic-gradient(${segmentos})"><div><b>${plata(total)}</b><span>total</span></div></div>
+      <div class="dona-leyenda">${porGrupo.map(({ gr, v }) => `<div><span class="punto" style="--c:${gr.color}"></span>
+        <span>${esc(gr.nombre)}</span><b>${plata(v)}</b><small>${Math.round(v / total * 100)}%</small></div>`).join('')}</div>`
+      : '<div class="subtitulo" style="margin:0">Sin gastos este mes.</div>'}</div>
+
+    <div class="seccion">En qué se fue la plata</div>
     <div class="grafico">${ranking.length ? ranking.map(([id, v]) => {
       const c = categoria(id);
       return `<div class="barra-h" style="--c:${c.color}"><div class="cab"><span>${c.icono} ${esc(c.nombre)}</span>
         <b>${plata(v)} · ${Math.round(v / total * 100)}%</b></div><div class="riel"><div style="width:${(v / maxCat) * 100}%"></div></div></div>`;
     }).join('') : '<div class="subtitulo" style="margin:0">Sin gastos este mes.</div>'}</div>
-    <div class="seccion"><span>Cambios contra <span style="text-transform:capitalize">${nombreMes(anterior)}</span></span></div>
-    <div class="tarjeta-lista">${variaciones.length ? variaciones.map(x => {
-      const c = categoria(x.id);
-      return `<div class="fila-ajuste"><span class="emoji">${c.icono}</span><div class="textos"><div>${esc(c.nombre)}</div>
-        <div class="sub">${plata(x.prev)} → ${plata(x.v)}</div></div>
-        <b class="${x.pct > 0 ? 'sube' : 'baja'}">${x.pct > 0 ? '▲' : '▼'} ${Math.abs(Math.round(x.pct))}%</b></div>`;
-    }).join('') : '<div class="fila-ajuste"><span class="sub">No hay cambios de montos contra el mes anterior.</span></div>'}</div>
-    <p class="nota">Más estadísticas en la próxima etapa: aumentos a 12 meses, proyección del año y vencimientos.</p>
+
+    <div class="seccion">Cuánto subió cada gasto</div>
+    <div class="tarjeta-lista">${aumentos.length ? `
+      <div class="fila-ajuste cab-aumentos"><span class="textos sub">Categoría</span><span class="sub">vs. mes ant.</span><span class="sub">vs. 12 meses</span></div>
+      ${aumentos.map(x => {
+        const c = categoria(x.id);
+        return `<div class="fila-ajuste"><span class="emoji">${c.icono}</span><div class="textos"><div>${esc(c.nombre)}</div>
+          <div class="sub">${plata(x.v)}</div></div><span class="celda">${flecha(x.mes)}</span><span class="celda">${flecha(x.anio)}</span></div>`;
+      }).join('')}` : '<div class="fila-ajuste"><span class="sub">Sin gastos este mes.</span></div>'}</div>
+    <p class="nota">"—" significa que no hay datos de ese mes para comparar.</p>
+
+    <div class="seccion">Vencimientos</div>
+    <div class="tarjeta-lista">
+      ${vencidos.map(g => filaVto(g, 'vencido')).join('')}
+      ${proximos.map(g => filaVto(g, 'proximo')).join('')}
+      ${!vencidos.length && !proximos.length ? '<div class="fila-ajuste"><span class="sub">No hay gastos vencidos ni que venzan en los próximos 10 días.</span></div>' : ''}
+    </div>
+    <p class="nota">Se cuentan solo los gastos pendientes que tienen fecha de vencimiento.</p>
   `;
 }
 
@@ -402,7 +475,7 @@ async function verAjustes() {
     </div>
     <p class="nota">"Importar de Sheets": en la planilla, abrí la hoja Historial y usá Archivo › Descargar › CSV. Reemplaza los gastos que haya en la app.</p>
     <button class="btn peligro ancho" style="margin-top:24px" data-accion="borrar-todo">Borrar todos los datos</button>
-    <p class="nota" style="text-align:center;margin:20px 0">Mis Gastos · versión 1</p>
+    <p class="nota" style="text-align:center;margin:20px 0">Mis Gastos · versión 2</p>
   `;
 }
 
@@ -597,6 +670,8 @@ vista.addEventListener('click', async (e) => {
     case 'mover-cat': await moverCategoria(id, Number(b.dataset.n)); break;
     case 'nuevo-grupo': formGrupo(); break;
     case 'editar-grupo': formGrupo(datos.grupos.find(g => g.id === id)); break;
+    case 'periodo': estado.periodo = Number(b.dataset.p); await verEstadisticas(); break;
+    case 'ver-mes': estado.mes = b.dataset.m; await verEstadisticas(); break;
     case 'h-grupo': estado.filtros.grupo = b.dataset.g; await verHistorial(); break;
     case 'respaldo': await exportarRespaldo(); break;
     case 'importar':

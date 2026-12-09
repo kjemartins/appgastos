@@ -21,12 +21,12 @@
 ## Etapa 2: estadísticas
 
 - [x] Pantalla Estadísticas en la navegación
-- [x] Evolución mensual en barras apiladas por grupo (últimos 6 meses; falta llevarlo a 12)
+- [x] Evolución mensual en barras apiladas por grupo, 6 o 12 meses, con línea de promedio
 - [x] Ranking de categorías del mes y cambios contra el mes anterior
-- [ ] Reparto por categoría y por grupo (torta o barras horizontales)
-- [ ] Aumento de cada gasto: % contra el mes anterior y contra 12 meses atrás
-- [ ] Promedio mensual, mes más caro y proyección del año
-- [ ] Vencimientos próximos y gastos vencidos sin pagar
+- [x] Reparto por categoría y por grupo (torta o barras horizontales)
+- [x] Aumento de cada gasto: % contra el mes anterior y contra 12 meses atrás
+- [x] Promedio mensual, mes más caro y proyección del año
+- [x] Vencimientos próximos y gastos vencidos sin pagar
 
 ## Etapa 3: personalización
 
